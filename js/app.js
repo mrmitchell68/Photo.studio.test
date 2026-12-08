@@ -6,7 +6,7 @@ import { icon, hydrateIcons } from './icons.js';
 import { EMOJI, SVG_STAMPS, svgUrl, emojiDataURL, FONTS, COLORS, GRADIENTS } from './stamps.js';
 
 // ---------------- tiny on-device debug log (no keys, no image data) ----------------
-const APP_VERSION = 'v18-drive-handoff';
+const APP_VERSION = 'v19-camera';
 const DBG_KEY = 'photoapp.debug.v1';
 const DBG = {
   read() { try { return JSON.parse(localStorage.getItem(DBG_KEY) || '[]'); } catch (e) { return []; } },
@@ -61,10 +61,12 @@ async function decodeBlob(blob) {
   const url = URL.createObjectURL(blob);
   try { return await loadImg(url); } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
 }
-async function addPhoto(blob, persist = true) {
-  const img = await decodeBlob(blob);
-  const k = Math.min(1, P.FULL_MAX / Math.max(img.naturalWidth, img.naturalHeight));
-  const p = { id: uid(), blob, w: Math.round(img.naturalWidth * k), h: Math.round(img.naturalHeight * k), created: Date.now(),
+async function addPhoto(blob, persist = true, frame = null) {
+  if (!blob || !blob.size) throw new Error("No photo was received.");
+  const img = frame || await decodeBlob(blob);
+  const w=img.naturalWidth||img.width, h=img.naturalHeight||img.height;
+  const k = Math.min(1, P.FULL_MAX / Math.max(w,h));
+  const p = { id: uid(), blob, w: Math.round(w * k), h: Math.round(h * k), created: Date.now(),
     edit: P.defaultEdit(), overlays: [], hist: [], hi: -1, edited: false };
   p.thumb = P.scaleToMax(img, 360).toDataURL('image/jpeg', 0.8);
   S.photos.push(p);
@@ -201,38 +203,68 @@ function openStudioQueue() {
 $('#btnStudioQueue').onclick = openStudioQueue;
 
 // ---------------- camera ----------------
-let stream = null, camShots = 0;
+let stream = null, camShots = 0, cameraRequest = 0, taking = false;
 async function openCamera() {
-  if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) { $('#fileCapture').click(); return; }
+  if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) { cameraUnavailable(); return; }
   camShots = 0; $('#camStrip').innerHTML = ''; $('#camCount').textContent = '';
   showScreen('camera');
   await startStream();
 }
+function cameraUnavailable() {
+  closeCamera();
+  toast('Camera unavailable here. Take the picture in your phone’s Camera app, then tap Add photos.', 6000);
+}
 async function startStream() {
   stopStream();
+  const request = cameraRequest;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: S.facing }, width: { ideal: 4096 }, height: { ideal: 3072 } } });
-    const v = $('#video'); v.srcObject = stream; await v.play().catch(() => {});
-    v.classList.toggle('mirror', S.facing === 'user');
+    const incoming = await navigator.mediaDevices.getUserMedia({
+      audio: false, video: { facingMode: { ideal: S.facing }, width: { ideal: 2560, max: 2560 }, height: { ideal: 1920, max: 2560 } }
+    });
+    if (request !== cameraRequest || !$('#camera').classList.contains('active')) {
+      incoming.getTracks().forEach(t=>t.stop()); return;
+    }
+    stream = incoming;
+    const v = $('#video'); v.srcObject = stream; await v.play();
+    if (request === cameraRequest) v.classList.toggle('mirror', S.facing === 'user');
   } catch (e) {
-    console.warn(e); toast('Camera unavailable, opening your camera app instead');
-    closeCamera(); $('#fileCapture').click();
+    if (request === cameraRequest) { console.warn(e); cameraUnavailable(); }
   }
 }
-function stopStream() { if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; } }
-function closeCamera() { stopStream(); showScreen('gallery'); renderGallery(); }
-async function snap() {
-  const v = $('#video'); if (!v.videoWidth) return;
-  const c = P.makeCanvas(v.videoWidth, v.videoHeight), g = c.getContext('2d');
-  if (S.facing === 'user') { g.translate(c.width, 0); g.scale(-1, 1); }
-  g.drawImage(v, 0, 0);
-  const f = $('#flash'); f.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('on')));
-  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.95));
-  const p = await addPhoto(blob);
-  camShots++; $('#camCount').textContent = `(${camShots})`;
-  const im = new Image(); im.src = p.thumb; $('#camStrip').appendChild(im); im.scrollIntoView({ inline: 'end' });
+function stopStream() {
+  ++cameraRequest;
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  const v = $('#video'); if (v.srcObject) { v.pause(); v.srcObject = null; }
 }
-$('#shutter').onclick = async () => { for (let i = 0; i < S.burst; i++) { await snap(); if (i < S.burst - 1) await sleep(220); } };
+function closeCamera() { stopStream(); showScreen('gallery'); renderGallery(); }
+document.addEventListener('visibilitychange', () => {
+  if (!$('#camera').classList.contains('active')) return;
+  if (document.hidden) stopStream(); else startStream();
+});
+async function snap() {
+  const v = $('#video');
+  if (!stream || !v.videoWidth || !v.videoHeight || v.readyState < 2) return;
+  const request = cameraRequest, scale = Math.min(1, 2560 / Math.max(v.videoWidth, v.videoHeight));
+  const c = P.makeCanvas(Math.round(v.videoWidth*scale), Math.round(v.videoHeight*scale)), g = c.getContext('2d');
+  try {
+    if (S.facing === 'user') { g.translate(c.width, 0); g.scale(-1, 1); }
+    g.drawImage(v, 0, 0, c.width, c.height);
+    const f = $('#flash'); f.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('on')));
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.94));
+    const p = await addPhoto(blob, true, c);
+    if (request !== cameraRequest) { if ($('#gallery').classList.contains('active')) renderGallery(); return; }
+    camShots++; $('#camCount').textContent = `(${camShots})`;
+    const im = new Image(); im.src = p.thumb; $('#camStrip').appendChild(im); im.scrollIntoView({ inline: 'end' });
+  } finally { P.freeCanvas(c); }
+}
+$('#shutter').onclick = async () => {
+  if (taking) return;
+  taking = true; $('#shutter').disabled = true;
+  const request = cameraRequest, shots = S.burst;
+  try { for (let i = 0; i < shots && request === cameraRequest; i++) { await snap(); if (i < shots-1) await sleep(220); } }
+  catch (e) { console.warn(e); toast('Could not save that picture. Try again or use Add photos.', 5500); }
+  finally { taking = false; $('#shutter').disabled = false; }
+};
 $('#camFlip').onclick = () => { S.facing = S.facing === 'user' ? 'environment' : 'user'; startStream(); };
 $('#camClose').onclick = closeCamera;
 $('#camDone').onclick = closeCamera;

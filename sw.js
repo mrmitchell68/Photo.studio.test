@@ -1,7 +1,8 @@
 // Offline support: app shell is pre-cached; CDN assets (fonts, AI models) are cached the first time they're used.
-const VERSION = 'photo-studio-v18-drive-handoff';
+const CACHE_PREFIX = 'photo-studio-test-shell-';
+const VERSION = CACHE_PREFIX + 'v19-camera';
 const SHELL = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'vendor/fabric.min.js',
-  'js/app.js?v=18', 'js/pipeline.js', 'js/store.js', 'js/ai.js', 'js/bgremove.js', 'js/icons.js', 'js/stamps.js',
+  'js/app.js?v=19-camera', 'js/pipeline.js', 'js/store.js', 'js/ai.js', 'js/bgremove.js', 'js/icons.js', 'js/stamps.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 const RUNTIME = 'photo-studio-runtime';
 const CDN = /(cdn\.jsdelivr\.net|fonts\.googleapis\.com|fonts\.gstatic\.com|storage\.googleapis\.com\/mediapipe|staticimgly\.com)/;
@@ -10,7 +11,7 @@ self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION && k !== RUNTIME).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith(CACHE_PREFIX) && k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', (e) => {
   const req = e.request;
