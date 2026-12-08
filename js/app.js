@@ -6,7 +6,7 @@ import { icon, hydrateIcons } from './icons.js';
 import { EMOJI, SVG_STAMPS, svgUrl, emojiDataURL, FONTS, COLORS, GRADIENTS } from './stamps.js';
 
 // ---------------- tiny on-device debug log (no keys, no image data) ----------------
-const APP_VERSION = 'v17-release-candidate';
+const APP_VERSION = 'v18-drive-handoff';
 const DBG_KEY = 'photoapp.debug.v1';
 const DBG = {
   read() { try { return JSON.parse(localStorage.getItem(DBG_KEY) || '[]'); } catch (e) { return []; } },
@@ -136,6 +136,69 @@ async function importFiles(files) {
 }
 $('#fileImport').onchange = async (e) => { const n = await importFiles(e.target.files); e.target.value = ''; if (n === 1 && $('#gallery').classList.contains('active')) openEditor(S.photos[S.photos.length - 1]); };
 $('#fileCapture').onchange = async (e) => { await importFiles(e.target.files); e.target.value = ''; };
+
+// Share a byte-for-byte original via the user's own Drive app. No app credentials or
+// background upload are used. The filename carries the stamp text to the processing queue.
+const QUEUE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+function openStudioQueue() {
+  if (!S.photos.length) { toast('Add photos or take a photo first.'); return; }
+  openSheet(`<h2>Send originals for studio editing</h2>
+    <p>Select photos of one mold or part and enter the exact name to stamp.</p>
+    <label for="queueStamp">Name to stamp</label>
+    <input id="queueStamp" type="text" maxlength="60" placeholder="e.g. NID Lid Mold" required>
+    <fieldset id="queuePhotos"><legend>Photos to send</legend></fieldset>
+    <p>In the share menu, choose Google Drive. Save to <b>DCT → Spec Photos → Originals</b>. Your edited photos will go in DCT → Photos.</p>
+    <p id="queueStatus" role="status" aria-live="polite"></p>
+    <div class="actions">
+      <button class="big-btn primary" id="queueShare">Share originals to Drive</button>
+      <button class="big-btn" id="queueDownload">Download originals instead</button>
+    </div>`, sh => {
+    const picked = [];
+    for (const [i, p] of S.photos.entries()) {
+      const label = document.createElement('label'); label.className = 'queue-photo';
+      const check = document.createElement('input'); check.type = 'checkbox';
+      check.disabled = !Object.hasOwn(QUEUE_TYPES, p.blob?.type);
+      check.checked = !check.disabled && S.photos.length === 1;
+      const thumb = document.createElement('img'); thumb.src = p.thumb; thumb.alt = '';
+      label.append(check, thumb, document.createTextNode(`Photo ${i + 1}${check.disabled ? ' (use JPG, PNG or WebP)' : ''}`));
+      $('#queuePhotos', sh).append(label);
+      picked.push({ p, check });
+    }
+    const status = $('#queueStatus', sh);
+    function buildFiles() {
+      const stamp = $('#queueStamp', sh).value.normalize('NFC').trim().replace(/\s+/g, ' ');
+      if (!stamp || !/[\p{L}\p{N}]/u.test(stamp) || /[<>:"/\\|?*]/.test(stamp) || stamp.includes(' -- ')) {
+        status.textContent = 'Enter the mold or part name without slashes or special filename characters.';
+        return null;
+      }
+      const selected = picked.filter(x => x.check.checked);
+      if (!selected.length) { status.textContent = 'Select at least one JPG, PNG or WebP photo.'; return null; }
+      if (selected.some(({p}) => p.blob.size > 25 * 1024 * 1024)) {
+        status.textContent = 'Choose photos under 25 MB each.';
+        return null;
+      }
+      return selected.map(({ p }) => new File([p.blob], `Spec -- ${stamp} -- ${p.id}.${QUEUE_TYPES[p.blob.type]}`, { type: p.blob.type }));
+    }
+    $('#queueShare', sh).onclick = async () => {
+      const files = buildFiles();
+      if (!files) return;
+      if (!canShareFiles(files)) { status.textContent = 'File sharing isn’t available here. Download the originals, then upload them to the folder above.'; return; }
+      try {
+        await navigator.share({ files });
+        status.textContent = 'The share menu closed. The edit starts after Drive finishes saving the files in Originals.';
+      } catch (e) {
+        if (e.name !== 'AbortError') status.textContent = 'Could not open file sharing. Try one photo at a time or download the originals.';
+      }
+    };
+    $('#queueDownload', sh).onclick = () => {
+      const files = buildFiles();
+      if (!files) return;
+      download(files);
+      status.textContent = 'Upload the downloaded originals to the folder above. Keep the filenames so the stamp name is available.';
+    };
+  });
+}
+$('#btnStudioQueue').onclick = openStudioQueue;
 
 // ---------------- camera ----------------
 let stream = null, camShots = 0;
