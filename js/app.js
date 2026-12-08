@@ -1,4 +1,5 @@
 import * as P from './pipeline.js';
+import {installStudioFlow} from './studio-flow.js';
 import * as DB from './store.js';
 import * as AI from './ai.js';
 import { segment, lastRun as segRun } from './bgremove.js';
@@ -6,7 +7,7 @@ import { icon, hydrateIcons } from './icons.js';
 import { EMOJI, SVG_STAMPS, svgUrl, emojiDataURL, FONTS, COLORS, GRADIENTS } from './stamps.js';
 
 // ---------------- tiny on-device debug log (no keys, no image data) ----------------
-const APP_VERSION = 'v18-drive-handoff';
+const APP_VERSION = 'v19-direct-drive-preview';
 const DBG_KEY = 'photoapp.debug.v1';
 const DBG = {
   read() { try { return JSON.parse(localStorage.getItem(DBG_KEY) || '[]'); } catch (e) { return []; } },
@@ -199,10 +200,12 @@ function openStudioQueue() {
   });
 }
 $('#btnStudioQueue').onclick = openStudioQueue;
+const openAutoStudio = installStudioFlow({openSheet,toast,button:$('#btnStudioQueue'),getPhotos:()=>S.photos});
 
 // ---------------- camera ----------------
-let stream = null, camShots = 0;
+let stream = null, camShots = 0, cameraStart = 0;
 async function openCamera() {
+  cameraStart = S.photos.length;
   if (!navigator.mediaDevices?.getUserMedia || !window.isSecureContext) { $('#fileCapture').click(); return; }
   camShots = 0; $('#camStrip').innerHTML = ''; $('#camCount').textContent = '';
   showScreen('camera');
@@ -235,7 +238,11 @@ async function snap() {
 $('#shutter').onclick = async () => { for (let i = 0; i < S.burst; i++) { await snap(); if (i < S.burst - 1) await sleep(220); } };
 $('#camFlip').onclick = () => { S.facing = S.facing === 'user' ? 'environment' : 'user'; startStream(); };
 $('#camClose').onclick = closeCamera;
-$('#camDone').onclick = closeCamera;
+$('#camDone').onclick = () => {
+  const originals = S.photos.slice(cameraStart);
+  closeCamera();
+  if (openAutoStudio && originals.length) openAutoStudio(originals,true);
+};
 $$('#burstChips button').forEach(b => b.onclick = () => { S.burst = +b.dataset.burst; $$('#burstChips button').forEach(x => x.classList.toggle('on', x === b)); });
 
 // ---------------- global actions ----------------

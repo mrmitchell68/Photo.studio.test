@@ -211,7 +211,7 @@ a.chip{text-decoration:none;color:var(--fg)}
 .ai-only #panel .hscroll:has(#mAuto){flex-wrap:wrap;overflow:visible}
 
 #btnStudioQueue{margin:0 0 8px;min-height:42px}
-#queueStamp{display:block;width:100%;max-width:100%;padding:10px;margin:6px 0 12px;font:inherit}
-#queuePhotos{max-height:190px;overflow:auto;margin:8px 0}
+#queueStamp,#studioFolderName{display:block;width:100%;max-width:100%;padding:10px;margin:6px 0 12px;font:inherit}
+#queuePhotos,#studioSelection{max-height:190px;overflow:auto;margin:8px 0}
 .queue-photo{display:flex;align-items:center;gap:10px;min-height:44px}
 .queue-photo img{width:38px;height:38px;object-fit:cover;border-radius:4px}
